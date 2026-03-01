@@ -1,12 +1,12 @@
 # Color Contrast Checker - TODO List
 
-## 1.## Feature## 1. Feature: Auto-Suggest Nearest Accessible Color
+## 1. Feature: Auto-Suggest Nearest Accessible Color
 
-- [x] Receive explicit user approval to begin coding.
-- [x] Create `suggestAccessibleColor` math utility function.
-- [x] Create `SparklesIcon` SVG component.
-- [x] Add "Auto-Fix Text" & "Auto-Fix Background" buttons to the UI.
-- [x] Connect buttons to update the `fgColor` and `bgColor` react state.
+- [ ] Receive explicit user approval to begin coding.
+- [ ] Create `suggestAccessibleColor` math utility function.
+- [ ] Create `SparklesIcon` SVG component.
+- [ ] Add "Auto-Fix Text" & "Auto-Fix Background" buttons to the UI.
+- [ ] Connect buttons to update the `fgColor` and `bgColor` react state.
 - [ ] Inject conditional rendering in the Results block:
   - [ ] Display only when `mode === "tool"` AND current contrast is below 4.5.
 - [ ] Wire the "Auto-Fix Text Color" button to the `setFgColor` state.

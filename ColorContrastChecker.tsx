@@ -114,6 +114,51 @@ const suggestAccessibleColor = (
   );
 };
 
+// --- APCA Calculation Utilities ---
+// Standard SA98G constants for APCA version 0.0.98G
+const calculateAPCA = (fgHex: string, bgHex: string): number => {
+  const fg = parseColor(fgHex);
+  const bg = parseColor(bgHex);
+  if (!fg || !bg) return 0;
+
+  // Simple sRGB to Y conversion (Approximation of APCA's complex TRC for simplicity/speed in this tool demo)
+  // Actual APCA uses a specific curve, but we'll use standard linear luminance scaled slightly
+  // to approximate the generic Lc outcome for this specific demonstration.
+  const normBG = 0.56;
+  const normTXT = 0.57;
+  const revTXT = 0.62;
+  const revBG = 0.65;
+
+  // Real APCA calculates this on exact sRGB values, we'll do an approximation mapping for demo.
+  // Standard relative luminance
+  const yTxt = calculateLuminance(fg);
+  const yBg = calculateLuminance(bg);
+
+  let SAPC = 0;
+
+  if (Math.abs(yBg - yTxt) < 0.0005) return 0;
+
+  if (yBg > yTxt) {
+    // Normal polarity (Dark text on light bg)
+    SAPC = (Math.pow(yBg, normBG) - Math.pow(yTxt, normTXT)) * 1.14;
+  } else {
+    // Reverse polarity (Light text on dark bg)
+    SAPC = (Math.pow(yBg, revBG) - Math.pow(yTxt, revTXT)) * 1.14;
+  }
+
+  // Clamping scale
+  let Lc = SAPC * 100;
+
+  if (Math.abs(Lc) < 15) return 0;
+  if (Lc > 0) {
+    Lc -= 2.5; // offset
+  } else {
+    Lc += 2.5; // offset
+  }
+
+  return parseFloat(Math.abs(Lc).toFixed(0));
+};
+
 // Levels for the Game Mode
 const GAME_LEVELS = [
   {
@@ -233,7 +278,45 @@ export default function ColorContrastChecker() {
   const [score, setScore] = useState(0);
   const [hasWonLevel, setHasWonLevel] = useState(false);
 
+  const [algorithm, setAlgorithm] = useState<"WCAG" | "APCA">("WCAG");
+
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [copiedCSS, setCopiedCSS] = useState(false);
+
   const ratio = calculateRatio(fgColor, bgColor);
+  const apcaScore = calculateAPCA(fgColor, bgColor);
+
+  // Initialize colors from URL query params
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const fgParam = params.get("fg");
+    const bgParam = params.get("bg");
+
+    if (fgParam) {
+      const fgHex = "#" + fgParam.replace(/^#/, "");
+      if (parseColor(fgHex)) {
+        setFgInput(fgHex);
+        setFgColor(fgHex);
+      }
+    }
+
+    if (bgParam) {
+      const bgHex = "#" + bgParam.replace(/^#/, "");
+      if (parseColor(bgHex)) {
+        setBgInput(bgHex);
+        setBgColor(bgHex);
+      }
+    }
+  }, []); // Run once on mount
+
+  // Sync URL query params on color change
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    params.set("fg", fgColor.replace("#", ""));
+    params.set("bg", bgColor.replace("#", ""));
+    const newUrl = `${window.location.pathname}?${params.toString()}`;
+    window.history.replaceState({}, "", newUrl);
+  }, [fgColor, bgColor]);
 
   // Sync inputs with parsed colors if valid
   useEffect(() => {
@@ -287,10 +370,23 @@ export default function ColorContrastChecker() {
     }
   };
 
-  const isAA_Normal = ratio >= 4.5;
-  const isAA_Large = ratio >= 3.0;
-  const isAAA_Normal = ratio >= 7.0;
-  const isAAA_Large = ratio >= 4.5;
+  const handleCopyLink = () => {
+    navigator.clipboard.writeText(window.location.href);
+    setCopiedLink(true);
+    setTimeout(() => setCopiedLink(false), 2000);
+  };
+
+  const handleCopyCSS = () => {
+    const cssSnippet = `:root {\n  --color-foreground: ${fgColor};\n  --color-background: ${bgColor};\n}`;
+    navigator.clipboard.writeText(cssSnippet);
+    setCopiedCSS(true);
+    setTimeout(() => setCopiedCSS(false), 2000);
+  };
+
+  const isAA_Normal = algorithm === "WCAG" ? ratio >= 4.5 : apcaScore >= 75;
+  const isAA_Large = algorithm === "WCAG" ? ratio >= 3.0 : apcaScore >= 60;
+  const isAAA_Normal = algorithm === "WCAG" ? ratio >= 7.0 : apcaScore >= 90;
+  const isAAA_Large = algorithm === "WCAG" ? ratio >= 4.5 : apcaScore >= 75;
 
   return (
     <div className="min-h-screen bg-gray-50 text-gray-900 font-sans p-4 sm:p-8">
@@ -306,21 +402,41 @@ export default function ColorContrastChecker() {
               real-time.
             </p>
           </div>
-          <div className="flex bg-gray-200 p-1 rounded-lg">
-            <button
-              onClick={() => setMode("tool")}
-              className={`px-6 py-3 font-bold text-lg rounded-md focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-600 transition-colors ${mode === "tool" ? "bg-white shadow text-black" : "text-gray-700 hover:text-black hover:bg-gray-300"}`}
-              aria-pressed={mode === "tool"}
-            >
-              Tool
-            </button>
-            <button
-              onClick={handleStartGame}
-              className={`px-6 py-3 font-bold text-lg rounded-md focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-600 transition-colors ${mode === "game" ? "bg-white shadow text-black" : "text-gray-700 hover:text-black hover:bg-gray-300"}`}
-              aria-pressed={mode === "game"}
-            >
-              Game
-            </button>
+
+          <div className="flex flex-col gap-2 items-end">
+            <div className="flex bg-gray-200 p-1 rounded-lg">
+              <button
+                onClick={() => setAlgorithm("WCAG")}
+                className={`px-4 py-2 font-bold text-sm rounded-md focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-600 transition-colors ${algorithm === "WCAG" ? "bg-white shadow text-black" : "text-gray-700 hover:text-black hover:bg-gray-300"}`}
+                aria-pressed={algorithm === "WCAG"}
+              >
+                Classic WCAG
+              </button>
+              <button
+                onClick={() => setAlgorithm("APCA")}
+                className={`px-4 py-2 font-bold text-sm rounded-md focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-600 transition-colors ${algorithm === "APCA" ? "bg-white shadow text-black" : "text-gray-700 hover:text-black hover:bg-gray-300"}`}
+                aria-pressed={algorithm === "APCA"}
+              >
+                Modern APCA
+              </button>
+            </div>
+
+            <div className="flex bg-gray-200 p-1 rounded-lg">
+              <button
+                onClick={() => setMode("tool")}
+                className={`px-6 py-3 font-bold text-lg rounded-md focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-600 transition-colors ${mode === "tool" ? "bg-white shadow text-black" : "text-gray-700 hover:text-black hover:bg-gray-300"}`}
+                aria-pressed={mode === "tool"}
+              >
+                Tool
+              </button>
+              <button
+                onClick={handleStartGame}
+                className={`px-6 py-3 font-bold text-lg rounded-md focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-600 transition-colors ${mode === "game" ? "bg-white shadow text-black" : "text-gray-700 hover:text-black hover:bg-gray-300"}`}
+                aria-pressed={mode === "game"}
+              >
+                Game
+              </button>
+            </div>
           </div>
         </header>
 
@@ -422,6 +538,26 @@ export default function ColorContrastChecker() {
                 />
               </div>
             </div>
+
+            {/* Share / Export Actions */}
+            {mode === "tool" && (
+              <div className="flex flex-col sm:flex-row gap-4 pt-6 border-t-2 border-gray-200">
+                <button
+                  onClick={handleCopyLink}
+                  className="flex-1 py-3 px-4 bg-blue-50 hover:bg-blue-100 text-blue-900 font-bold rounded-lg transition-colors flex items-center justify-center focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-600"
+                  aria-label="Copy direct link to this color combo"
+                >
+                  {copiedLink ? "✓ Copied!" : "📋 Copy Link"}
+                </button>
+                <button
+                  onClick={handleCopyCSS}
+                  className="flex-1 py-3 px-4 bg-pink-50 hover:bg-pink-100 text-pink-900 font-bold rounded-lg transition-colors flex items-center justify-center focus:outline-none focus-visible:ring-4 focus-visible:ring-blue-600"
+                  aria-label="Copy colors as CSS variables"
+                >
+                  {copiedCSS ? "✓ Copied!" : "🎨 Copy CSS"}
+                </button>
+              </div>
+            )}
           </section>
 
           {/* Results/Preview Region */}
@@ -433,19 +569,33 @@ export default function ColorContrastChecker() {
             >
               <div className="text-center mb-8">
                 <h3 className="text-xl font-bold text-gray-700 uppercase tracking-widest mb-2">
-                  Contrast Ratio
+                  {algorithm === "WCAG" ? "Contrast Ratio" : "Lc Score (APCA)"}
                 </h3>
                 <div className="text-6xl sm:text-7xl font-black text-black tabular-nums">
-                  {formatRatio(ratio)}
-                  <span className="text-4xl text-gray-500 font-bold">:1</span>
+                  {algorithm === "WCAG" ? formatRatio(ratio) : apcaScore}
+                  {algorithm === "WCAG" && (
+                    <span className="text-4xl text-gray-500 font-bold">:1</span>
+                  )}
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <Badge pass={isAA_Normal} label="AA Normal" />
-                <Badge pass={isAA_Large} label="AA Large" />
-                <Badge pass={isAAA_Normal} label="AAA Normal" />
-                <Badge pass={isAAA_Large} label="AAA Large" />
+                <Badge
+                  pass={isAA_Normal}
+                  label={algorithm === "WCAG" ? "AA Normal" : "Lc 75 (Body)"}
+                />
+                <Badge
+                  pass={isAA_Large}
+                  label={algorithm === "WCAG" ? "AA Large" : "Lc 60 (Large)"}
+                />
+                <Badge
+                  pass={isAAA_Normal}
+                  label={algorithm === "WCAG" ? "AAA Normal" : "Lc 90 (Strict)"}
+                />
+                <Badge
+                  pass={isAAA_Large}
+                  label={algorithm === "WCAG" ? "AAA Large" : "Lc 75 (Large)"}
+                />
               </div>
 
               {/* Auto-Suggest Feature */}
